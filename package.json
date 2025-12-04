@@ -1,0 +1,35 @@
+{
+  "name": "trendyol-seller-scraper",
+  "version": "1.0.0",
+  "description": "Unofficial Trendyol seller/merchant data collector for market research (Educational purposes only)",
+  "main": "src/scraper.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/scraper.js",
+    "test": "node src/scraper.js --test",
+    "config": "node src/config.js --setup"
+  },
+  "keywords": [
+    "trendyol",
+    "scraper",
+    "web-scraping",
+    "market-research",
+    "ecommerce"
+  ],
+  "author": "Your Name",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yourusername/trendyol-seller-scraper.git"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "puppeteer": "^21.6.1",
+    "puppeteer-extra": "^3.3.6",
+    "puppeteer-extra-plugin-stealth": "^2.11.2",
+    "xlsx": "^0.18.5",
+    "dotenv": "^16.3.1"
+  }
+}

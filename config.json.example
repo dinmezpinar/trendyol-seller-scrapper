@@ -1,0 +1,28 @@
+{
+  "scraper": {
+    "targetCount": 1000,
+    "searchWords": [
+      "tişört",
+      "ayakkabı",
+      "telefon",
+      "çanta",
+      "pantolon"
+    ],
+    "maxPagesPerTerm": 10,
+    "delayMin": 5000,
+    "delayMax": 8000
+  },
+  "browser": {
+    "headless": true,
+    "windowWidth": 1920,
+    "windowHeight": 1080
+  },
+  "output": {
+    "excelFile": "trendyol_sellers.xlsx",
+    "checkpointFile": "checkpoint.json"
+  },
+  "proxy": {
+    "enabled": false,
+    "list": []
+  }
+}
