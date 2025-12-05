@@ -10,6 +10,22 @@ const MERCHANTS_FILE = 'merchants_temp.json';
 let merchantIds = new Set();
 let sellerDetails = new Map();
 
+// ============ PROGRESS BAR UTILS ============
+function clearLine() {
+    process.stdout.clearLine(0);
+    process.stdout.cursorTo(0);
+}
+
+function drawProgressBar(current, total, label = '', extraInfo = '') {
+    const percentage = Math.round((current / total) * 100);
+    const barLength = 30;
+    const filledLength = Math.round((barLength * current) / total);
+    const bar = '█'.repeat(filledLength) + '░'.repeat(barLength - filledLength);
+
+    clearLine();
+    process.stdout.write(`${label} [${bar}] ${percentage}% (${current}/${total}) ${extraInfo}`);
+}
+
 // ============ PHASE 1 ============
 async function collectMerchantIds() {
     console.log('╔═══════════════════════════════════════════╗');
@@ -30,6 +46,8 @@ async function collectMerchantIds() {
     let pageNumber = 1;
     let consecutiveEmptyPages = 0;
     let requestCount = 0;
+
+    console.log('🔍 Arama yapılıyor...\n');
 
     while (merchantIds.size < config.targetCount) {
         const searchTerm = config.searchWords[wordIndex % config.searchWords.length];
@@ -60,16 +78,22 @@ async function collectMerchantIds() {
             pageNumber++;
         }
 
-        console.log(`   📊 Toplam: ${merchantIds.size}/${config.targetCount}\n`);
+        // Progress bar
+        drawProgressBar(
+            merchantIds.size,
+            config.targetCount,
+            '📊',
+            `"${searchTerm}" (Sayfa ${pageNumber})`
+        );
     }
 
+    console.log('\n');
     saveMerchantIds();
-    console.log(`\n✅ Faz 1 tamamlandı! ${merchantIds.size} merchantId\n`);
+    console.log(`✅ Faz 1 tamamlandı! ${merchantIds.size} merchantId\n`);
 }
 
 async function scrapeMerchantIds(searchTerm, pageNumber) {
     const url = `https://www.trendyol.com/sr?q=${encodeURIComponent(searchTerm)}&pi=${pageNumber}`;
-    console.log(`🔍 "${searchTerm}" | Sayfa: ${pageNumber}`);
 
     let browser;
     try {
@@ -84,11 +108,9 @@ async function scrapeMerchantIds(searchTerm, pageNumber) {
             ]
         };
 
-        // Proxy varsa ekle
         const proxy = config.getRandomProxy();
         if (proxy) {
             launchOptions.args.push(`--proxy-server=${proxy}`);
-            console.log(`   🔒 Proxy: ${proxy}`);
         }
 
         browser = await puppeteer.launch(launchOptions);
@@ -105,7 +127,6 @@ async function scrapeMerchantIds(searchTerm, pageNumber) {
         await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
         await page.waitForTimeout(3000);
 
-        // Scroll
         await page.evaluate(async () => {
             await new Promise((resolve) => {
                 let totalHeight = 0;
@@ -142,11 +163,9 @@ async function scrapeMerchantIds(searchTerm, pageNumber) {
             }
         });
 
-        console.log(`   ✅ Bulunan: ${newMerchantIds.length} | Yeni: ${newCount}`);
         return newMerchantIds.length;
 
     } catch (error) {
-        console.error(`   ❌ Hata: ${error.message}`);
         return 0;
     } finally {
         if (browser) await browser.close();
@@ -160,52 +179,120 @@ function saveMerchantIds() {
             merchantIds: Array.from(merchantIds),
             lastUpdate: new Date().toISOString()
         }, null, 2));
-        console.log(`   💾 Kaydedildi: ${merchantIds.size} adet`);
     } catch (e) {
-        console.error('   ❌ Kayıt hatası');
+        console.error('\n❌ Kayıt hatası');
     }
 }
 
 // ============ PHASE 2 ============
 async function fetchSellerDetails() {
     console.log('\n╔═══════════════════════════════════════════╗');
-    console.log('║   FAZ 2: SATICI BİLGİLERİNİ ÇEK             ║');
-    console.log('╚═════════════════════════════════════════════╝\n');
+    console.log('║   FAZ 2: SATICI BİLGİLERİNİ ÇEK           ║');
+    console.log('╚═══════════════════════════════════════════╝\n');
 
-    const merchantIdArray = Array.from(merchantIds);
-    console.log(`📋 ${merchantIdArray.length} satıcı detayı çekilecek...\n`);
+    loadExistingSellers();
+
+    const allMerchantIds = Array.from(merchantIds);
+    const processedIds = new Set(sellerDetails.keys());
+    const remainingIds = allMerchantIds.filter(id => !processedIds.has(id));
+
+    if (remainingIds.length === 0) {
+        console.log('✅ Tüm satıcılar zaten işlenmiş!\n');
+        return;
+    }
+
+    console.log(`📋 Toplam: ${allMerchantIds.length} merchantId`);
+    console.log(`✅ İşlenmiş: ${processedIds.size}`);
+    console.log(`⏳ Kalan: ${remainingIds.length}\n`);
 
     let successCount = 0;
     let errorCount = 0;
+    let lastSellerNames = [];
+    const maxNamesDisplay = 3;
 
-    for (let i = 0; i < merchantIdArray.length; i++) {
-        const merchantId = merchantIdArray[i];
-        const progress = `[${i + 1}/${merchantIdArray.length}]`;
-
-        console.log(`${progress} MerchantId: ${merchantId}`);
+    for (let i = 0; i < remainingIds.length; i++) {
+        const merchantId = remainingIds[i];
+        const currentTotal = processedIds.size + i + 1;
 
         const details = await fetchSingleSeller(merchantId);
 
         if (details) {
             sellerDetails.set(merchantId, details);
             successCount++;
-            console.log(`   ✅ ${details.name}`);
+
+            // Son eklenen isimleri tut
+            lastSellerNames.unshift(details.name);
+            if (lastSellerNames.length > maxNamesDisplay) {
+                lastSellerNames.pop();
+            }
         } else {
             errorCount++;
-            console.log(`   ❌ Bilgi alınamadı`);
         }
 
+        // Progress bar
+        drawProgressBar(
+            currentTotal,
+            allMerchantIds.length,
+            '👤',
+            `✓ ${successCount} ✗ ${errorCount}`
+        );
+
+        // Son eklenen isimleri göster
+        if (lastSellerNames.length > 0) {
+            console.log('');
+            lastSellerNames.forEach((name, idx) => {
+                const opacity = idx === 0 ? '✨' : idx === 1 ? '  ' : '  ';
+                console.log(`${opacity} ${name}`);
+            });
+            // İmleci yukarı taşı
+            process.stdout.moveCursor(0, -(lastSellerNames.length));
+        }
+
+        // Her 10 kayıtta checkpoint (sessiz)
         if ((i + 1) % 10 === 0) {
-            saveToExcel();
-            console.log(`   💾 Checkpoint: ${successCount} başarılı, ${errorCount} hata\n`);
+            saveToExcel(true); // true = sessiz kayıt
         }
 
         await new Promise(r => setTimeout(r, config.getRandomDelay()));
     }
 
+    // Son satırları temizle
+    console.log('\n'.repeat(maxNamesDisplay + 1));
+
     saveToExcel();
-    console.log(`\n✅ Faz 2 tamamlandı!`);
-    console.log(`   Başarılı: ${successCount} | Hata: ${errorCount}\n`);
+    console.log(`✅ Faz 2 tamamlandı!`);
+    console.log(`   ✓ Başarılı: ${successCount}`);
+    console.log(`   ✗ Hata: ${errorCount}`);
+    console.log(`   📊 Toplam: ${sellerDetails.size}/${allMerchantIds.length}\n`);
+}
+
+function loadExistingSellers() {
+    if (!fs.existsSync(config.excelFile)) {
+        console.log('ℹ️  Yeni başlanıyor (Excel bulunamadı)\n');
+        return;
+    }
+
+    try {
+        const wb = xlsx.readFile(config.excelFile);
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const data = xlsx.utils.sheet_to_json(ws);
+
+        data.forEach(row => {
+            if (row['Merchant ID']) {
+                const merchantId = row['Merchant ID'].toString();
+                sellerDetails.set(merchantId, {
+                    merchantId: merchantId,
+                    name: row['Satıcı Adı'] || 'Bilinmeyen',
+                    slug: row['Slug'] || '',
+                    url: row['Mağaza URL'] || ''
+                });
+            }
+        });
+
+        console.log(`✅ ${sellerDetails.size} mevcut satıcı Excel'den yüklendi\n`);
+    } catch (e) {
+        console.log('⚠️ Excel okunamadı, yeni başlanıyor\n');
+    }
 }
 
 async function fetchSingleSeller(merchantId) {
@@ -277,7 +364,7 @@ async function fetchSingleSeller(merchantId) {
 }
 
 // ============ EXCEL ============
-function saveToExcel() {
+function saveToExcel(silent = false) {
     try {
         const data = Array.from(sellerDetails.values()).map((seller, index) => ({
             'Sıra': index + 1,
@@ -301,9 +388,13 @@ function saveToExcel() {
         xlsx.utils.book_append_sheet(wb, ws, 'Satıcılar');
         xlsx.writeFile(wb, config.excelFile);
 
-        console.log(`   📊 Excel: ${config.excelFile} (${data.length} kayıt)`);
+        if (!silent) {
+            console.log(`\n💾 Excel kaydedildi: ${config.excelFile} (${data.length} kayıt)\n`);
+        }
     } catch (e) {
-        console.error('   ❌ Excel hatası');
+        if (!silent) {
+            console.error('\n❌ Excel hatası\n');
+        }
     }
 }
 
@@ -317,30 +408,47 @@ async function main() {
     console.log('📋 Ayarlar:');
     console.log(`   Hedef: ${config.targetCount} satıcı`);
     console.log(`   Headless: ${config.headless}`);
-    console.log(`   Proxy: ${config.useProxy ? 'Aktif' : 'Pasif'}`);
+    console.log(`   Proxy: ${config.useProxy ? 'Aktif (' + config.proxyList.length + ' proxy)' : 'Pasif'}`);
     console.log(`   Çıktı: ${config.excelFile}\n`);
 
     const startTime = Date.now();
 
-    await collectMerchantIds();
-    await fetchSellerDetails();
+    try {
+        await collectMerchantIds();
+        await fetchSellerDetails();
 
-    const elapsed = Math.round((Date.now() - startTime) / 1000 / 60);
+        const elapsed = Math.round((Date.now() - startTime) / 1000 / 60);
 
-    console.log('╔═══════════════════════════════════════════╗');
-    console.log('║            TAMAMLANDI! 🎉                ║');
-    console.log('╚═══════════════════════════════════════════╝');
-    console.log(`\n📊 ${sellerDetails.size} satıcı toplandı`);
-    console.log(`📁 ${config.excelFile}`);
-    console.log(`⏱️ Süre: ${elapsed} dakika\n`);
+        console.log('╔═══════════════════════════════════════════╗');
+        console.log('║            TAMAMLANDI! 🎉                ║');
+        console.log('╚═══════════════════════════════════════════╝');
+        console.log(`\n📊 ${sellerDetails.size} satıcı toplandı`);
+        console.log(`📁 ${config.excelFile}`);
+        console.log(`⏱️ Süre: ${elapsed} dakika\n`);
 
-    if (fs.existsSync(MERCHANTS_FILE)) {
-        fs.unlinkSync(MERCHANTS_FILE);
-        console.log('🗑️ Geçici dosya silindi\n');
+        // İlk 5 satıcıyı göster
+        if (sellerDetails.size > 0) {
+            console.log('🏆 ÖRNEK SATIRCILAR:\n');
+            Array.from(sellerDetails.values())
+                .slice(0, 5)
+                .forEach((s, i) => {
+                    console.log(`   ${i + 1}. ${s.name}`);
+                    console.log(`      ID: ${s.merchantId} | Slug: ${s.slug}`);
+                });
+            console.log('');
+        }
+
+        // Temizlik
+        if (fs.existsSync(MERCHANTS_FILE)) {
+            fs.unlinkSync(MERCHANTS_FILE);
+            console.log('🗑️ Geçici dosya silindi\n');
+        }
+
+    } catch (err) {
+        console.error('\n💥 Hata:', err.message);
+        console.log('\n📝 İlerleme kaydedildi, tekrar çalıştırarak devam edebilirsiniz.\n');
+        process.exit(1);
     }
 }
 
-main().catch(err => {
-    console.error('💥 Hata:', err);
-    process.exit(1);
-});
+main();
